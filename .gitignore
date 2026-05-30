@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Local environment and secrets
+.env
+.env.*
+kaggle.json
+
+# Competition data: keep local unless the competition license allows redistribution.
+data/*.csv
+data/*.xlsx
+data/*.parquet
+dataset_audit/clean_train.csv
+dataset_audit/clean_test.csv
+
+# Large trained artifacts generated during experiments.
+outputs/*.pkl
+outputs/*.joblib
+outputs/*.pt
+outputs/*.pth
+outputs/*.h5
+
+# Generated submissions can be reproduced by the notebooks.
+outputs/submission.csv
+submission.csv
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

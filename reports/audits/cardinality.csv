@@ -1,0 +1,12 @@
+column,nunique
+native_country,40
+education,16
+occupation,14
+workclass,7
+marital_status,7
+relationship,6
+race,5
+education_tier,3
+sex,2
+interview_mode,1
+currency_code,1

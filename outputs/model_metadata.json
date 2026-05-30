@@ -1,0 +1,24 @@
+{
+  "train_shape_raw": [
+    16776,
+    29
+  ],
+  "test_shape_raw": [
+    1981,
+    28
+  ],
+  "train_shape_bag": [
+    3360,
+    161
+  ],
+  "test_shape_bag": [
+    400,
+    160
+  ],
+  "n_features": 159,
+  "cv_macro_f1": 0.6962271064430965,
+  "cv_middle_f1": 0.6470131885182312,
+  "cv_macro_stack": 0.7030060207924391,
+  "cv_middle_stack": 0.6551591868047564,
+  "prediction_strategy": "cv_stacking_meta"
+}

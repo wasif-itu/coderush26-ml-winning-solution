@@ -1,0 +1,3 @@
+feature_1,feature_2,correlation
+capital_gain,net_capital_asset,0.9989
+hours_per_week,annual_hours_est,1.0

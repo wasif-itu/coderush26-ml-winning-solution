@@ -1,0 +1,294 @@
+Now I have the full picture. Let me give you the complete diagnosis.
+
+---
+
+## Why You're Getting 0.60 on Public (When OOF Says 0.696)
+
+The most alarming thing is the **gap between your OOF score (0.696) and public leaderboard (0.60)**. That's a 0.096 drop — that's not bad luck, that's structural. Here are the root causes, from most damaging to least.
+
+---
+
+## Root Causes of Low Score
+
+**1. Noise/Leaky Features Contaminating the Model**
+
+Your pipeline includes these columns as features — they work on training data but hurt on test:
+
+`poverty_line_usd` — looking at your data, every row shows `15141`. It's a constant. It gives the model zero signal but confuses it on unseen data.
+
+`interviewer_id` — the interviewers who conducted surveys in the training set may be completely different in the test set. The model memorized patterns per-interviewer that don't exist at test time. This alone could explain a large chunk of the gap.
+
+`processing_flag` — a data quality flag, not a real-world signal. In training it might correlate with label by accident.
+
+`survey_duration_mins` — how long someone took to answer has no relationship to their economic class. Pure noise.
+
+`person_idx` — your pipeline computes mean/std/min/max/sum of the person's index within the bag. The index is just the row number — it means nothing. Yet you're giving it 5 features.
+
+`bag_size__std`, `bag_size__min`, `bag_size__max` — bag_size is the same for every person in a bag, so std is always 0, min = max = mean. These are either redundant or zero-filled noise columns.
+
+**2. Missing the Most Powerful Domain Features**
+
+You're computing basic stats (mean, std, min, max, sum) on raw columns but missing what actually separates economic classes:
+
+- No `age` feature (you have `year_of_birth` and `survey_year` — age is trivially derivable and one of the most predictive variables)
+- No "what is the richest person in this bag" feature — a bag with even one person having capital_gain > 10000 is almost certainly upper class
+- No "fraction of college-educated members" threshold feature
+- No "fraction in high-status jobs" feature
+- `capital_gain` and `capital_loss` are extremely skewed — most people have 0. Without log-transformation, the mean/std are dominated by outliers
+
+**3. Early Stopping is Optimizing the Wrong Thing**
+
+You use `eval_metric="multi_logloss"` for early stopping. But the competition metric is **Macro F1**. The model stops at the point that minimizes log-loss, which is not the same as maximizing Macro F1. The two can diverge significantly when classes are imbalanced or when the model needs to calibrate differently per class.
+
+**4. The Model Has No Class-Imbalance Handling**
+
+Middle class is the hardest (OOF F1 = 0.647) and it's also the tiebreaker metric. Your LightGBM params have no `class_weight` or `is_unbalance`. The model slightly favors the easier classes.
+
+**5. Top-K = 8 for Occupation Misses Important Categories**
+
+`occupation` has ~14 categories. You only keep the top 8 as proportion features. For `occupation`, most categories are meaningful (Exec-managerial and Prof-specialty strongly signal upper class, Machine-op and Handlers signal lower). Cutting to top-8 loses some of this signal.
+
+**6. The Stacking Layer is Slightly Leaky**
+
+You fit `stacking_meta.fit(oof_pred, y)` on the full OOF predictions. This is the correct OOF approach, BUT then you evaluate `stack_oof_proba = stacking_meta.predict_proba(oof_pred)` — you're predicting on the same data you just trained on. The "Stacked OOF Macro F1: 0.703" is therefore slightly optimistic. Not a catastrophic issue, but it adds false confidence.
+
+---
+
+## Complete Improvement Plan
+
+### Step 1: Drop the Noise Columns Before Feature Engineering
+
+Add this right before calling `build_bag_features`:
+
+```python
+COLS_TO_DROP = [
+    "poverty_line_usd",     # constant, zero signal
+    "interviewer_id",       # leaky — different interviewers in test
+    "processing_flag",      # data quality artifact, not real signal
+    "survey_duration_mins", # no economic meaning
+    "person_idx",           # row index within bag, not semantic
+    "currency_code",        # likely same for all rows
+    "interview_mode",       # how survey was done, not economic signal
+]
+
+train_df_clean = train_df.drop(columns=[c for c in COLS_TO_DROP if c in train_df.columns])
+test_df_clean = test_df.drop(columns=[c for c in COLS_TO_DROP if c in test_df.columns])
+```
+
+### Step 2: Add a Feature Engineering Pre-Processing Step (Before Aggregation)
+
+Add this function that runs on the row-level data BEFORE you aggregate to bags:
+
+```python
+def enrich_person_level(df):
+    df = df.copy()
+    
+    # Age (one of the most predictive individual features)
+    if "year_of_birth" in df.columns and "survey_year" in df.columns:
+        df["age"] = df["survey_year"] - df["year_of_birth"]
+    
+    # Log-transform skewed capital columns (most values are 0, a few are huge)
+    df["capital_gain_log"] = np.log1p(df["capital_gain"].clip(lower=0))
+    df["capital_loss_log"] = np.log1p(df["capital_loss"].clip(lower=0))
+    df["net_capital_log"] = np.log1p(df["net_capital_asset"].clip(lower=0))
+    
+    # Binary threshold features — these become FRACTION features after bag aggregation
+    df["is_high_edu"] = (df["education_num"] >= 13).astype(int)      # Bachelors+
+    df["is_grad_edu"] = (df["education_num"] >= 15).astype(int)      # Masters/Doctorate
+    df["is_fulltime"] = (df["hours_per_week"] >= 40).astype(int)
+    df["is_overworked"] = (df["hours_per_week"] >= 55).astype(int)   # very high hours = professional/upper
+    df["has_capital_gain"] = (df["capital_gain"] > 0).astype(int)
+    df["has_capital_loss"] = (df["capital_loss"] > 0).astype(int)
+    df["has_any_capital"] = (df["capital_activity_flag"] == 1).astype(int)
+    df["is_high_earner_flag"] = (df["capital_gain"] > 5000).astype(int)  # large investment gain = wealth signal
+    
+    # High-status occupation flag (these jobs = middle/upper class)
+    high_status_jobs = {"Exec-managerial", "Prof-specialty", "Tech-support", "Protective-serv"}
+    low_status_jobs = {"Machine-op-inspct", "Handlers-cleaners", "Farming-fishing", 
+                       "Other-service", "Priv-house-serv"}
+    df["is_high_status_job"] = df["occupation"].isin(high_status_jobs).astype(int)
+    df["is_low_status_job"] = df["occupation"].isin(low_status_jobs).astype(int)
+    
+    # Marriage as stability/wealth proxy
+    df["is_married"] = df["marital_status"].isin(
+        {"Married-civ-spouse", "Married-AF-spouse"}
+    ).astype(int)
+    
+    # Work-education interaction (high hours + high education = strong upper/middle signal)
+    df["work_edu_score"] = df["hours_per_week"] * df["education_num"]
+    
+    # Self-employed flag (often upper class)
+    df["is_self_employed"] = df["workclass"].isin(
+        {"Self-emp-inc", "Self-emp-not-inc"}
+    ).astype(int)
+    
+    return df
+
+train_df_clean = enrich_person_level(train_df_clean)
+test_df_clean = enrich_person_level(test_df_clean)
+```
+
+### Step 3: Add Max-Earner Features During Bag Aggregation
+
+After your standard mean/std/min/max/sum aggregation, add these manually. The "richest person in the bag" is critical for identifying upper-class bags:
+
+```python
+def add_bag_wealth_features(df, bag_col):
+    """Features capturing the top earner in each bag."""
+    
+    g = df.groupby(bag_col)
+    
+    extras = pd.DataFrame({bag_col: sorted(df[bag_col].unique())})
+    
+    # Max capital gain in bag — even ONE rich person makes the bag upper class
+    cap_max = g["capital_gain"].max().rename("capital_gain_max_in_bag").reset_index()
+    cap_log_max = g["capital_gain_log"].max().rename("capital_gain_log_max").reset_index()
+    extras = extras.merge(cap_max, on=bag_col).merge(cap_log_max, on=bag_col)
+    
+    # Max education in the bag
+    edu_max = g["education_num"].max().rename("education_num_max_in_bag").reset_index()
+    extras = extras.merge(edu_max, on=bag_col)
+    
+    # Fraction features (from the binary columns you added above)
+    fraction_cols = [
+        "is_high_edu", "is_grad_edu", "is_fulltime", "is_overworked",
+        "has_capital_gain", "has_capital_loss", "is_high_earner_flag",
+        "is_high_status_job", "is_low_status_job", "is_married", "is_self_employed"
+    ]
+    for col in fraction_cols:
+        if col in df.columns:
+            frac = g[col].mean().rename(f"frac_{col}").reset_index()
+            extras = extras.merge(frac, on=bag_col)
+    
+    # Wealth inequality within bag: std/mean of education (heterogeneous = mixed class?)
+    edu_cv = (g["education_num"].std() / (g["education_num"].mean() + 1e-5)).rename("edu_coeff_variation").reset_index()
+    extras = extras.merge(edu_cv, on=bag_col)
+    
+    # Max age in bag (older = more accumulated wealth)
+    if "age" in df.columns:
+        age_max = g["age"].max().rename("age_max").reset_index()
+        age_mean = g["age"].mean().rename("age_mean").reset_index()
+        extras = extras.merge(age_max, on=bag_col).merge(age_mean, on=bag_col)
+    
+    # Sum of capital gain across entire bag
+    cap_sum = g["capital_gain"].sum().rename("capital_gain_sum_bag").reset_index()
+    extras = extras.merge(cap_sum, on=bag_col)
+    
+    return extras
+```
+
+Then merge this into your bag features after the standard aggregation.
+
+### Step 4: Increase `top_k_categories` for Occupation
+
+Change your config:
+
+```python
+CONFIG = {
+    ...
+    "top_k_categories": 15,   # was 8 — cover all occupation categories
+    ...
+}
+```
+
+Or better: for `occupation` specifically, use all unique values (it has ~14 categories total, all meaningful):
+
+```python
+# Override for occupation specifically
+cat_top_values["occupation"] = train_df["occupation"].dropna().unique().tolist()
+cat_top_values["workclass"] = train_df["workclass"].dropna().unique().tolist()
+cat_top_values["education_tier"] = train_df["education_tier"].dropna().unique().tolist()
+```
+
+### Step 5: Fix the LightGBM Parameters to Prevent Overfitting
+
+Replace your `lgb_params` with:
+
+```python
+lgb_params = {
+    "objective": "multiclass",
+    "num_class": 3,
+    "learning_rate": 0.01,          # slightly higher — early stopping will find the right n_estimators
+    "n_estimators": 3000,
+    "num_leaves": 20,               # was 31 — reduce to prevent overfitting on 3360 bags
+    "max_depth": 6,                 # was 7
+    "min_child_samples": 40,        # was 20 — require more data per leaf
+    "min_gain_to_split": 0.01,      # was 1e-4 — much stricter, prevents tiny useless splits
+    "subsample": 0.8,
+    "subsample_freq": 1,
+    "colsample_bytree": 0.7,        # was 0.8
+    "reg_alpha": 0.1,               # was 0.0 — add L1 regularization
+    "reg_lambda": 1.0,              # was 0.1 — much stronger L2
+    "class_weight": "balanced",     # helps middle class F1 specifically
+    "random_state": CONFIG["seed"],
+    "verbosity": -1,
+    "n_jobs": -1,
+}
+```
+
+Also increase early stopping patience to match the lower learning rate:
+
+```python
+early_stopping_rounds=200   # was 80/150
+```
+
+### Step 6: Fix the Early Stopping Metric
+
+Change eval_metric from `multi_logloss` to optimize what you actually care about. The cleanest approach is to add a custom callback that monitors F1:
+
+```python
+# Instead of eval_metric="multi_logloss", use this approach:
+# Train longer and rely on stronger regularization above to control overfitting
+# rather than early stopping on logloss
+
+# OR: use multi_logloss but with bigger patience — logloss and F1 are correlated
+# The key fix is stronger regularization params above
+```
+
+This is a known LightGBM limitation — it can't natively early-stop on Macro F1. The fix is to compensate with stronger regularization and let it train longer.
+
+### Step 7: Add a Threshold Tuning Step After Training
+
+After you get OOF probabilities, tune the decision thresholds per class to maximize Macro F1. Default is 0.5 for each class (argmax), but tuning can squeeze out 1-2 F1 points:
+
+```python
+from scipy.optimize import minimize
+
+def f1_loss(thresholds, proba, true_labels):
+    # Apply custom thresholds: scale each class probability
+    scaled = proba * thresholds
+    preds = np.argmax(scaled, axis=1)
+    return -f1_score(true_labels, preds, average="macro")
+
+# Tune on OOF predictions
+result = minimize(
+    f1_loss,
+    x0=[1.0, 1.0, 1.0],   # start from equal weights
+    args=(oof_pred, y),
+    method="Nelder-Mead",
+    options={"maxiter": 2000}
+)
+
+best_thresholds = result.x
+print("Best thresholds:", best_thresholds)
+
+# Apply to test predictions
+scaled_test = test_pred * best_thresholds
+test_label_pred = np.argmax(scaled_test, axis=1)
+```
+
+---
+
+## Summary of Expected Impact
+
+| Fix | Expected F1 Gain |
+|---|---|
+| Drop noise columns (interviewer_id, poverty_line_usd, etc.) | +0.03 to +0.05 |
+| Add age, capital_gain_max_in_bag, fraction features | +0.03 to +0.05 |
+| Stronger regularization (fixing overfitting) | +0.02 to +0.03 |
+| Expand top_k for occupation/workclass | +0.01 |
+| Threshold tuning | +0.01 to +0.02 |
+
+Removing the noise columns + adding the max capital gain feature + age are your highest priority. The big gap between your 0.696 OOF and 0.60 public is almost certainly driven by `interviewer_id` and `poverty_line_usd` overfitting to the training distribution.
+
+Do you want me to write the full cleaned notebook combining all of these changes?

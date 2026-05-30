@@ -1,0 +1,12 @@
+column,unseen_categories,values
+relationship,0,[]
+native_country,0,[]
+race,0,[]
+interview_mode,0,[]
+currency_code,0,[]
+education,0,[]
+workclass,0,[]
+occupation,0,[]
+sex,0,[]
+education_tier,0,[]
+marital_status,0,[]

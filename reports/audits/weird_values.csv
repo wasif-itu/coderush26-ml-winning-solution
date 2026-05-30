@@ -1,0 +1,4 @@
+column,weird_rows,low,high
+hours_per_week,0,0,100
+education_num,0,0,30
+survey_duration_mins,0,0,1000

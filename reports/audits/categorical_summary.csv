@@ -1,0 +1,12 @@
+column,nunique,missing_percent,top_values
+relationship,6,0.0,"{'Husband': 9006, 'Not-in-family': 3522, 'Own-child': 1651, 'Unmarried': 1260, 'Wife': 1006, 'Other-relative': 331}"
+native_country,40,0.0,"{'United-States': 15469, 'Mexico': 250, 'Philippines': 98, 'Canada': 76, 'Germany': 71, 'India': 68, 'Cuba': 59, 'England': 52, 'Puerto-Rico': 48, 'China': 42}"
+race,5,0.0,"{'White': 14773, 'Black': 1279, 'Asian-Pac-Islander': 477, 'Amer-Indian-Eskimo': 138, 'Other': 109}"
+interview_mode,1,0.0,{'in-person': 16776}
+currency_code,1,0.0,{'USD': 16776}
+education,16,0.0,"{'HS-grad': 4864, 'Bachelors': 3430, 'Some-college': 3375, 'Masters': 1314, 'Assoc-voc': 778, 'Assoc-acdm': 577, 'Prof-school': 510, '11th': 479, 'Doctorate': 353, '10th': 313}"
+workclass,7,0.0,"{'Private': 11835, 'Self-emp-not-inc': 1478, 'Local-gov': 1178, 'Self-emp-inc': 916, 'State-gov': 722, 'Federal-gov': 640, 'Without-pay': 7}"
+occupation,14,0.0,"{'Prof-specialty': 2918, 'Exec-managerial': 2878, 'Craft-repair': 2198, 'Sales': 2120, 'Adm-clerical': 1714, 'Other-service': 1192, 'Machine-op-inspct': 933, 'Transport-moving': 817, 'Tech-support': 560, 'Handlers-cleaners': 518}"
+sex,2,0.0,"{'Male': 12409, 'Female': 4367}"
+education_tier,3,0.0,"{'Secondary': 9594, 'Higher': 5607, 'Primary': 1575}"
+marital_status,7,0.0,"{'Married-civ-spouse': 10099, 'Never-married': 3827, 'Divorced': 1906, 'Separated': 400, 'Widowed': 377, 'Married-spouse-absent': 156, 'Married-AF-spouse': 11}"
